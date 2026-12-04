@@ -15,6 +15,7 @@ except ImportError:
     get_device = None
 from time import sleep, time
 import asyncio
+import gc
 import os
 import threading
 import sys
@@ -536,6 +537,11 @@ class Jkbms_Brn:
                     bus.disconnect()
                 except Exception as e:
                     logger.debug(f"Error while closing the D-Bus connection of the BLE client: {repr(e)}")
+
+        # dbus-fast keeps the socket of a closed D-Bus connection open until the garbage collector
+        # frees the connection object, which can take very long. Free it now, so that every reconnect
+        # does not leave a file descriptor behind.
+        gc.collect()
 
     # self.bt_thread
     async def asy_connect_and_scrape(self):
