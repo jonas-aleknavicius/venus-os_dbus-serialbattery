@@ -230,53 +230,6 @@ def test_unknown_device_falls_back_to_address(jk, monkeypatch):
     assert FakeBleakClient.instances[-1].address == MAC
 
 
-class FakeBus:
-    def __init__(self):
-        self.connected = True
-
-    def disconnect(self):
-        self.connected = False
-
-    async def wait_for_disconnect(self):
-        pass
-
-
-@pytest.fixture
-def fake_bluez_manager_module(monkeypatch):
-    """Stand-in for bleak.backends.bluezdbus.manager (needs dbus_fast, which is only on Venus OS)."""
-    import bleak.backends.bluezdbus as bluezdbus_pkg
-
-    module = types.ModuleType("bleak.backends.bluezdbus.manager")
-    module._global_instances = {}
-    monkeypatch.setitem(sys.modules, "bleak.backends.bluezdbus.manager", module)
-    monkeypatch.setattr(bluezdbus_pkg, "manager", module, raising=False)
-    return module
-
-
-def test_closes_dbus_connection_of_its_event_loop(jk, fake_bluez_manager_module):
-    """BlueZ re-enables the notification session of a D-Bus client that is still connected, so every
-    reconnect from the same process doubled the notifications and broke frame assembly."""
-    bus = FakeBus()
-
-    async def scenario():
-        fake_bluez_manager_module._global_instances[asyncio.get_running_loop()] = types.SimpleNamespace(_bus=bus)
-        jk.bms_status["last_update"] = time() - 60
-        await jk.asy_connect_and_scrape()
-
-    asyncio.run(asyncio.wait_for(scenario(), timeout=5))
-
-    assert bus.connected is False
-
-
-def test_does_not_touch_other_event_loops(jk, fake_bluez_manager_module):
-    other_bus = FakeBus()
-    fake_bluez_manager_module._global_instances[object()] = types.SimpleNamespace(_bus=other_bus)
-
-    asyncio.run(asyncio.wait_for(jk.close_bluez_connection(), timeout=5))
-
-    assert other_bus.connected is True
-
-
 class Clock:
     def __init__(self):
         self.now = 1000.0

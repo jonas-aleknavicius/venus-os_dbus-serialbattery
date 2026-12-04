@@ -597,8 +597,6 @@ class Jkbms_Brn:
                         line = exception_traceback.tb_lineno
                         logger.info(f"Error while disconnecting BLE client {repr(exception_object)} " + f"of type {exception_type} in {file} line #{line}")
 
-        await self.close_bluez_connection()
-
         logger.debug("--> asy_connect_and_scrape(): Exit")
 
     def monitor_scraping(self):
@@ -615,30 +613,6 @@ class Jkbms_Brn:
                 if self.bt_reset is not None:
                     self.bt_reset()
                 sleep(2)
-
-    async def close_bluez_connection(self):
-        """
-        Close the D-Bus connection bleak opened to BlueZ for this thread's event loop.
-
-        Every connection attempt runs in a new thread with a new event loop, and bleak opens a new
-        D-Bus connection per event loop, but never closed the old one. BlueZ keeps the notification
-        session of a D-Bus client that is still connected and enables it again on the next connection
-        to the BMS. So after every reconnect from the same process each notification arrived once more,
-        the frames were assembled from duplicated chunks, failed the CRC check and no data was decoded
-        anymore. A new process always worked, since exiting closes the D-Bus connection.
-        """
-        try:
-            from bleak.backends.bluezdbus import manager as bluez_manager
-
-            # only an existing manager of this event loop, don't create a new connection just to close it
-            manager = getattr(bluez_manager, "_global_instances", {}).get(asyncio.get_running_loop())
-            bus = getattr(manager, "_bus", None)
-            if bus is not None and getattr(bus, "connected", True):
-                bus.disconnect()
-                await asyncio.wait_for(bus.wait_for_disconnect(), timeout=5)
-                logger.debug("|- D-Bus connection to BlueZ closed")
-        except Exception as e:
-            logger.debug(f"|- Could not close the D-Bus connection to BlueZ: {repr(e)}")
 
     async def get_ble_device(self):
         """
