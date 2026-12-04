@@ -47,6 +47,8 @@ CONNECT_TIMEOUT_S = 60
 MAX_CONNECTIONS_WITHOUT_DATA = 3
 # request settings or device info again, if no reply was received within this many seconds
 REQUEST_RETRY_S = 5
+# an identical notification within this time is a duplicate delivered by BlueZ, not new data
+DUPLICATE_NOTIFICATION_S = 0.01
 CHAR_HANDLE = "0000ffe1-0000-1000-8000-00805f9b34fb"
 CHAR_HANDLE_FAILOVER = 4
 MODEL_NBR_UUID = "00002a24-0000-1000-8000-00805f9b34fb"
@@ -178,6 +180,9 @@ class Jkbms_Brn:
         self.bt_client = None
         self.last_status = {"device_info": False, "cell_info": False, "settings": False}
         self.connections_without_data = 0
+        self.last_notification = b""
+        self.last_notification_time = 0
+        self.duplicate_notifications = 0
 
     async def scanForDevices(self):
         devices = await BleakScanner.discover()
@@ -376,6 +381,22 @@ class Jkbms_Brn:
         capture_raw_data(self.address, "rx", data)
         logger.debug(f"--> NEW PACKAGE! length:  {len(data)}")
         logger.debug("ncallback(): " + bytearray_to_string(data))
+
+        # After a reconnect from the same process, BlueZ can deliver every notification twice
+        # (or more): it keeps a stale notification registration and emits one D-Bus signal per
+        # registration. Duplicates arrive within about 1 ms, while real chunks are at least ~15 ms
+        # apart and never identical back-to-back. Appending a chunk twice breaks every frame (CRC),
+        # so no data was decoded at all.
+        now = time()
+        if data == self.last_notification and now - self.last_notification_time < DUPLICATE_NOTIFICATION_S:
+            self.last_notification_time = now
+            self.duplicate_notifications += 1
+            if self.duplicate_notifications in (1, 100) or self.duplicate_notifications % 1000 == 0:
+                logger.info(f"|- Ignoring duplicate Bluetooth notifications ({self.duplicate_notifications} so far)")
+            return
+        self.last_notification = bytes(data)
+        self.last_notification_time = now
+
         self.assemble_frame(data)
 
     def crc(self, arr: bytearray, length: int) -> int:
@@ -576,6 +597,8 @@ class Jkbms_Brn:
                         line = exception_traceback.tb_lineno
                         logger.info(f"Error while disconnecting BLE client {repr(exception_object)} " + f"of type {exception_type} in {file} line #{line}")
 
+        await self.close_bluez_connection()
+
         logger.debug("--> asy_connect_and_scrape(): Exit")
 
     def monitor_scraping(self):
@@ -592,6 +615,30 @@ class Jkbms_Brn:
                 if self.bt_reset is not None:
                     self.bt_reset()
                 sleep(2)
+
+    async def close_bluez_connection(self):
+        """
+        Close the D-Bus connection bleak opened to BlueZ for this thread's event loop.
+
+        Every connection attempt runs in a new thread with a new event loop, and bleak opens a new
+        D-Bus connection per event loop, but never closed the old one. BlueZ keeps the notification
+        session of a D-Bus client that is still connected and enables it again on the next connection
+        to the BMS. So after every reconnect from the same process each notification arrived once more,
+        the frames were assembled from duplicated chunks, failed the CRC check and no data was decoded
+        anymore. A new process always worked, since exiting closes the D-Bus connection.
+        """
+        try:
+            from bleak.backends.bluezdbus import manager as bluez_manager
+
+            # only an existing manager of this event loop, don't create a new connection just to close it
+            manager = getattr(bluez_manager, "_global_instances", {}).get(asyncio.get_running_loop())
+            bus = getattr(manager, "_bus", None)
+            if bus is not None and getattr(bus, "connected", True):
+                bus.disconnect()
+                await asyncio.wait_for(bus.wait_for_disconnect(), timeout=5)
+                logger.debug("|- D-Bus connection to BlueZ closed")
+        except Exception as e:
+            logger.debug(f"|- Could not close the D-Bus connection to BlueZ: {repr(e)}")
 
     async def get_ble_device(self):
         """
