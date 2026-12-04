@@ -3,6 +3,7 @@
 
 import os
 import sys
+import types
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "dbus-serialbattery"))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "dbus-serialbattery", "ext"))
@@ -93,7 +94,15 @@ def popen_calls(monkeypatch):
         calls.append(cmd)
         return _Result()
 
-    monkeypatch.setattr(jkbms_ble.os, "popen", fake_popen)
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        return types.SimpleNamespace(stdout="", returncode=0)
+
+    # bluetoothctl is called via os.popen() or, with a timeout, via subprocess.run()
+    if hasattr(jkbms_ble, "os"):
+        monkeypatch.setattr(jkbms_ble.os, "popen", fake_popen)
+    if hasattr(jkbms_ble, "subprocess"):
+        monkeypatch.setattr(jkbms_ble.subprocess, "run", fake_run)
     return calls
 
 
