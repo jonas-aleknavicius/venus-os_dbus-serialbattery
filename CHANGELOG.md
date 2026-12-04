@@ -61,6 +61,7 @@
 * Changed: Disabled BMS SOC alerts if `SOC_CALCULATION` is enabled. Fixes https://github.com/mr-manuel/venus-os_dbus-serialbattery/issues/377 by @mr-manuel
 * Changed: Driver exit - The driver now really exits after the main loop stops (e.g. `Battery did not recover`) or on a stop signal, instead of hanging while joining the BLE threads. A hung driver kept its D-Bus service registered but answered nothing, so it was never restarted by @jonas-aleknavicius
 * Changed: Driver internals - Renamed callback variables/functions and added a better description by @mr-manuel
+* Changed: Driver polling - When polling takes too long, the increased poll interval now actually takes effect. Before, only the value was changed while the GLib timer kept running with the old interval by @jonas-aleknavicius
 * Changed: EG4-LL BMS - Added BMS configuration polling on startup to load cell/pack voltage, temperature, current, and SOC alarm thresholds from the BMS by @tuxntoast
 * Changed: EG4-LL BMS - Added CRC-16 checksum validation for all BMS reply frames by @tuxntoast
 * Changed: EG4-LL BMS - Added EG4AlarmManager class for threshold-based alarm evaluation with charge/discharge FET control by @tuxntoast
